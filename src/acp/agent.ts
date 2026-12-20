@@ -29,7 +29,7 @@ import { getAuthMethods } from './auth.js'
 import { SessionManager, toToolCallLocations, toToolKind, type PiAcpSession } from './session.js'
 import { SessionStore } from './session-store.js'
 import { PiRpcProcess } from '../pi-rpc/process.js'
-import { listPiSessions, findPiSession, readPiSessionTitle } from './pi-sessions.js'
+import { listPiSessionPage, findPiSession, readPiSessionTitle } from './pi-sessions.js'
 import {
   displayedCustomMessageText,
   normalizePiAssistantText,
@@ -1005,10 +1005,7 @@ export class PiAcpAgent implements ACPAgent {
     // ACP: filter by cwd if provided.
     // Zed currently sends `{}` (no cwd), so we default to the last session cwd to
     // emulate pi's `/resume` picker (project-scoped).
-    const all = listPiSessions()
-
     const effectiveCwd = (params as any).cwd ?? this.lastSessionCwd
-    const filtered = effectiveCwd ? all.filter(s => s.cwd === effectiveCwd) : all
 
     // Cursor-based pagination (opaque cursor). For MVP, we use a simple numeric offset.
     // If cursor is invalid, treat as 0.
@@ -1016,16 +1013,16 @@ export class PiAcpAgent implements ACPAgent {
     const start = Number.isFinite(offset) && offset > 0 ? offset : 0
 
     const PAGE_SIZE = 50
-    const page = filtered.slice(start, start + PAGE_SIZE)
+    const page = listPiSessionPage({ cwd: effectiveCwd || undefined, start, size: PAGE_SIZE })
 
-    const sessions: SessionInfo[] = page.map(s => ({
+    const sessions: SessionInfo[] = page.sessions.map(s => ({
       sessionId: s.sessionId,
       cwd: s.cwd,
       title: s.title,
       updatedAt: s.updatedAt
     }))
 
-    const nextCursor = start + PAGE_SIZE < filtered.length ? String(start + PAGE_SIZE) : null
+    const nextCursor = start + PAGE_SIZE < page.total ? String(start + PAGE_SIZE) : null
 
     return { sessions, nextCursor, _meta: {} }
   }

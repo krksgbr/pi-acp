@@ -250,65 +250,45 @@ export function readPiSessionTitle(path: string): string | null {
   }
 }
 
-type SessionListRead = { item: PiSessionListItem | null; complete: boolean }
+type SessionHeader = { sessionId: string; cwd: string }
 
-/** `undefined` when the header could not be read; `complete: false` when the tail or title could not. */
-function readSessionListItem(
-  file: string,
-  st: Stats,
-  previous: PiSessionListItem | null | undefined
-): SessionListRead | undefined {
-  let header: { sessionId: string; cwd: string } | null
-  try {
-    const first = readFirstLine(file)
-    header = first ? parseSessionHeader(first) : null
-  } catch {
-    return undefined
-  }
-  if (!header) return { item: null, complete: true }
-
-  const item: PiSessionListItem = {
-    sessionId: header.sessionId,
-    cwd: header.cwd,
-    title: null,
-    updatedAt: st.mtime.toISOString(),
-    sessionFile: file
-  }
-  try {
-    const tail = readTail(file)
-    item.updatedAt = pickUpdatedAtFromTail(tail) ?? item.updatedAt
-    item.title = readTitle(file, tail)
-    return { item, complete: true }
-  } catch {
-    // Still list the session, and read it again next time.
-    return { item: { ...item, title: previous?.title ?? null }, complete: false }
-  }
-}
-
-type CachedSessionListItem = {
+/**
+ * What the list knows about one session file, read lazily in increasing cost:
+ * the header (first line) on every scan of a new or changed file, `updatedAt`
+ * (the tail) only for sessions in the requested cwd, and `title` (possibly the
+ * whole file) only for sessions on the requested page. A field left undefined
+ * has not been read yet. `staleTitle` is the title the previous version of the
+ * file had, shown while its new title cannot be read.
+ */
+type CachedSession = {
   ino: number
   mtimeMs: number
   ctimeMs: number
   size: number
-  item: PiSessionListItem | null
+  mtime: string
+  header: SessionHeader | null
+  updatedAt?: string
+  title?: string | null
+  staleTitle?: string | null
 }
 
-let listCache = new Map<string, CachedSessionListItem>()
+let sessionCache = new Map<string, CachedSession>()
 
-function isUnchanged(cached: CachedSessionListItem, st: Stats): boolean {
+function isUnchanged(cached: CachedSession, st: Stats): boolean {
   return (
     cached.ino === st.ino && cached.mtimeMs === st.mtimeMs && cached.ctimeMs === st.ctimeMs && cached.size === st.size
   )
 }
 
-export function listPiSessions(): PiSessionListItem[] {
-  const sessionsDir = getPiSessionsDir()
+/**
+ * Stats every session file and reads the header of each new or changed one.
+ * A file whose header cannot be read is left out and read again next time.
+ */
+function scanSessions(): Array<[string, CachedSession & { header: SessionHeader }]> {
   const files: string[] = []
-  walkJsonlFiles(sessionsDir, files)
+  walkJsonlFiles(getPiSessionsDir(), files)
 
-  const nextCache = new Map<string, CachedSessionListItem>()
-  const items: PiSessionListItem[] = []
-
+  const next = new Map<string, CachedSession>()
   for (const file of files) {
     let st: Stats
     try {
@@ -317,38 +297,97 @@ export function listPiSessions(): PiSessionListItem[] {
       continue
     }
 
-    const hit = listCache.get(file)
+    const hit = sessionCache.get(file)
     if (hit && isUnchanged(hit, st)) {
-      nextCache.set(file, hit)
-      if (hit.item) items.push(hit.item)
+      next.set(file, hit)
       continue
     }
 
-    const read = readSessionListItem(file, st, hit?.item)
-    if (!read) continue
-    if (read.complete) {
-      nextCache.set(file, { ino: st.ino, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size, item: read.item })
-    } else if (hit) {
-      // Keep the stale entry for its title; its key no longer matches, so the next call retries.
-      nextCache.set(file, hit)
+    let header: SessionHeader | null
+    try {
+      const first = readFirstLine(file)
+      header = first ? parseSessionHeader(first) : null
+    } catch {
+      continue
     }
-    if (read.item) items.push(read.item)
+    next.set(file, {
+      ino: st.ino,
+      mtimeMs: st.mtimeMs,
+      ctimeMs: st.ctimeMs,
+      size: st.size,
+      mtime: st.mtime.toISOString(),
+      header,
+      staleTitle: hit?.title ?? hit?.staleTitle
+    })
   }
-  listCache = nextCache
+  sessionCache = next
 
-  // Sort most recent first.
-  items.sort((a, b) => {
-    const aa = a.updatedAt ?? ''
-    const bb = b.updatedAt ?? ''
-    return bb.localeCompare(aa)
-  })
-
-  return items
+  return [...next].filter(
+    (entry): entry is [string, CachedSession & { header: SessionHeader }] => entry[1].header !== null
+  )
 }
 
-export function findPiSession(sessionId: string): PiSessionListItem | null {
-  const all = listPiSessions()
-  return all.find(s => s.sessionId === sessionId) ?? null
+/**
+ * Reads the tail for `updatedAt` and, when `withTitle` is set, the title.
+ * Returns false when the file could not be read; nothing is cached then, so
+ * the next list retries it.
+ */
+function readDetails(file: string, entry: CachedSession, withTitle: boolean): boolean {
+  try {
+    const tail = readTail(file)
+    entry.updatedAt ??= pickUpdatedAtFromTail(tail) ?? entry.mtime
+    if (withTitle && entry.title === undefined) entry.title = readTitle(file, tail)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function toItem(file: string, entry: CachedSession & { header: SessionHeader }): PiSessionListItem {
+  return {
+    sessionId: entry.header.sessionId,
+    cwd: entry.header.cwd,
+    title: entry.title !== undefined ? entry.title : (entry.staleTitle ?? null),
+    updatedAt: entry.updatedAt ?? entry.mtime,
+    sessionFile: file
+  }
+}
+
+export type PiSessionPage = { sessions: PiSessionListItem[]; total: number }
+
+/**
+ * One page of sessions, most recent first, optionally only those started in
+ * `cwd`. Sessions outside `cwd` cost one header read, and titles are read only
+ * for the returned page, so a fresh process can answer a page quickly even
+ * when the store holds gigabytes of other projects' history.
+ */
+export function listPiSessionPage(params: { cwd?: string; start: number; size: number }): PiSessionPage {
+  const unreadable = new Set<string>()
+  const matching = scanSessions().filter(([, entry]) => params.cwd === undefined || entry.header.cwd === params.cwd)
+  for (const [file, entry] of matching) {
+    if (entry.updatedAt === undefined && !readDetails(file, entry, false)) unreadable.add(file)
+  }
+
+  const sorted = matching
+    .map(([file, entry]) => ({ file, entry, updatedAt: entry.updatedAt ?? entry.mtime }))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+
+  const page = sorted.slice(params.start, params.start + params.size)
+  for (const { file, entry } of page) {
+    if (!unreadable.has(file) && entry.title === undefined) readDetails(file, entry, true)
+  }
+  return { sessions: page.map(({ file, entry }) => toItem(file, entry)), total: sorted.length }
+}
+
+/** Every session with its title, most recent first. */
+export function listPiSessions(): PiSessionListItem[] {
+  return listPiSessionPage({ start: 0, size: Number.POSITIVE_INFINITY }).sessions
+}
+
+/** Where a session lives, from headers alone. */
+export function findPiSession(sessionId: string): { sessionId: string; cwd: string; sessionFile: string } | null {
+  const found = scanSessions().find(([, entry]) => entry.header.sessionId === sessionId)
+  return found ? { sessionId, cwd: found[1].header.cwd, sessionFile: found[0] } : null
 }
 
 export function findPiSessionFile(sessionId: string): string | null {
