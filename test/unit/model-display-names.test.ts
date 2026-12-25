@@ -105,7 +105,7 @@ test('both selectors follow enabledModels in the session folder, retaining the c
   })
   process.env.PI_CODING_AGENT_DIR = globalDir
   const projectDir = join(cwd, '.pi')
-  const catalog = ['a', 'b', 'c', 'd'].map(id => ({ provider: 'test', id }))
+  const catalog = ['a', 'b', 'c', 'd', 'local:latest', 'big[1m]'].map(id => ({ provider: 'test', id }))
   async function check(dir: string, enabledModels: string[], expected: string[]) {
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, 'settings.json'), JSON.stringify({ enabledModels }))
@@ -122,6 +122,7 @@ test('both selectors follow enabledModels in the session folder, retaining the c
   }
   await check(globalDir, ['test/d', 'test/missing', 'test/a', 'test/d'], ['test/d', 'test/a', 'test/b'])
   await check(projectDir, ['test/c', 'test/b'], ['test/c', 'test/b'])
+  await check(projectDir, ['test/local:latest', 'test/big[1m]'], ['test/local:latest', 'test/big[1m]', 'test/b'])
   const all = catalog.map(m => `test/${m.id}`)
   await check(projectDir, ['test/a', 'test/*'], all)
   await check(projectDir, [], all)

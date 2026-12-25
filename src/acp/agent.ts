@@ -1421,7 +1421,10 @@ function advertisedModel(model: unknown): AdvertisedModel | undefined {
 function getModelState(catalog: unknown, active: unknown, enabled: string[]) {
   const all = Array.isArray(catalog) ? catalog.map(advertisedModel).filter(m => m !== undefined) : []
   const byId = new Map(all.map(m => [m.modelId, m]))
-  const scoped = enabled.map(id => byId.get(id)).filter(m => m !== undefined)
+  // Exact IDs can contain brackets or colons. If a nonliteral needs Pi's pattern
+  // resolver, keep the whole catalog rather than presenting a partial match.
+  const needsResolver = enabled.some(id => !byId.has(id) && (!id.includes('/') || /[*?[:]/.test(id)))
+  const scoped = needsResolver ? [] : enabled.map(id => byId.get(id)).filter(m => m !== undefined)
   const availableModels = scoped.length ? scoped : all
   const current = advertisedModel(active)
   if (current && !availableModels.some(m => m.modelId === current.modelId)) availableModels.push(current)
