@@ -1,4 +1,12 @@
-# pi-acp
+# pi-acp for Reef
+
+This fork of [svkozak/pi-acp](https://github.com/svkozak/pi-acp) lists project history without reading every transcript and overlaps version checks with startup. Install the built package, not the npm registry version:
+
+```sh
+npm install -g https://github.com/krksgbr/pi-acp/releases/download/reef.1/pi-acp-0.0.36-reef.1.tgz
+```
+
+The model menu follows an explicit `enabledModels` list of `provider/model` IDs in Pi settings, in order. Project settings override global settings. Unavailable IDs are skipped and the active model remains visible. If the list is empty, nothing matches, or it uses patterns, bare IDs or effort suffixes, the menu shows the full catalog. This is a menu preference, not an access restriction.
 
 ACP ([Agent Client Protocol](https://agentclientprotocol.com/overview/introduction)) adapter for [`pi`](https://github.com/earendil-works/pi) coding agent (fka shitty coding agent).
 
@@ -58,7 +66,7 @@ npm install -g @earendil-works/pi-coding-agent
 
 ### Add pi-acp to your ACP client, e.g. [Zed](https://zed.dev/docs/agents/external-agents/)
 
-#### Using ACP Registry in Zed or other clients that support it:
+#### Upstream only: using ACP Registry in Zed or other clients that support it:
 
 In Zed launch the registry with `zed: acp registry` command and select `pi ACP` adapter from the list. This will automatically add the agent server configuration to your `settings.json` and keep it up to date:
 
@@ -70,7 +78,7 @@ In Zed launch the registry with `zed: acp registry` command and select `pi ACP` 
   }
 ```
 
-#### Using with `npx` (no global install needed, always loads the latest version):
+#### Upstream only: using with `npx` (no global install needed, always loads the latest version):
 
 Add the following to your Zed `settings.json`:
 
@@ -87,9 +95,7 @@ Add the following to your Zed `settings.json`:
 
 #### Global install
 
-```bash
-npm install -g pi-acp
-```
+After installing the package above, configure Zed:
 
 ```json
   "agent_servers": {

@@ -1,4 +1,7 @@
 import test from 'node:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { PiAcpAgent } from '../../src/acp/agent.js'
 import { FakeAgentSideConnection, asAgentConn } from '../helpers/fakes.js'
@@ -20,14 +23,14 @@ class FakeSessions {
   }
 }
 
-async function advertisedModels(models: any[], current: { provider: string; id: string }) {
+async function advertisedModels(models: any[], current: { provider: string; id: string }, cwd = process.cwd()) {
   const realSetTimeout = globalThis.setTimeout
   ;(globalThis as any).setTimeout = () => 0 as any
   try {
     const conn = new FakeAgentSideConnection()
     const session = {
       sessionId: 's1',
-      cwd: process.cwd(),
+      cwd,
       proc: {
         async getAvailableThinkingLevels() {
           return ['off', 'low', 'medium', 'high']
@@ -44,7 +47,7 @@ async function advertisedModels(models: any[], current: { provider: string; id: 
     }
     const agent = new PiAcpAgent(asAgentConn(conn), {} as any)
     ;(agent as any).sessions = new FakeSessions(session) as any
-    const result = await agent.newSession({ cwd: process.cwd(), mcpServers: [] } as any)
+    const result = await agent.newSession({ cwd, mcpServers: [] } as any)
     const option = result.configOptions?.find(o => o.id === 'model') as any
     return { models: result.models!, options: option.options as { value: string; name: string }[] }
   } finally {
@@ -89,4 +92,37 @@ test('current model is always among the advertised models', async () => {
     ['test/alpha', 'router/auto']
   )
   assert.ok(options.every(o => o.name !== o.value))
+})
+
+test('both selectors follow enabledModels in the session folder, retaining the current model', async t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'project-'))
+  const globalDir = join(cwd, 'agent')
+  const previous = process.env.PI_CODING_AGENT_DIR
+  t.after(() => {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR
+    else process.env.PI_CODING_AGENT_DIR = previous
+    rmSync(cwd, { recursive: true, force: true })
+  })
+  process.env.PI_CODING_AGENT_DIR = globalDir
+  const projectDir = join(cwd, '.pi')
+  const catalog = ['a', 'b', 'c', 'd'].map(id => ({ provider: 'test', id }))
+  async function check(dir: string, enabledModels: string[], expected: string[]) {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify({ enabledModels }))
+    const { models, options } = await advertisedModels(catalog, catalog[1], cwd)
+    assert.equal(models.currentModelId, 'test/b')
+    assert.deepEqual(
+      models.availableModels.map(m => m.modelId),
+      expected
+    )
+    assert.deepEqual(
+      options.map(o => o.value),
+      expected
+    )
+  }
+  await check(globalDir, ['test/d', 'test/missing', 'test/a', 'test/d'], ['test/d', 'test/a', 'test/b'])
+  await check(projectDir, ['test/c', 'test/b'], ['test/c', 'test/b'])
+  const all = catalog.map(m => `test/${m.id}`)
+  await check(projectDir, ['test/a', 'test/*'], all)
+  await check(projectDir, [], all)
 })

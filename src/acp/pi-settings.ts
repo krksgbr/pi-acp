@@ -86,3 +86,15 @@ export function getQuietStartup(cwd: string): boolean {
 
   return false
 }
+
+// Pi RPC offers the whole catalog. Only narrow it for explicit provider/model lists;
+// leave pattern resolution to Pi rather than showing a partially matched menu.
+export function getEnabledModels(cwd: string): string[] {
+  const { enabledModels } = getMergedSettings(cwd)
+  if (
+    !Array.isArray(enabledModels) ||
+    !enabledModels.every(id => typeof id === 'string' && id.includes('/') && !/[*?[:]/.test(id))
+  )
+    return []
+  return [...new Set(enabledModels)]
+}
