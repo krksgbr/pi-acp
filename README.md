@@ -1,10 +1,15 @@
 # pi-acp for Reef
 
-This fork of [svkozak/pi-acp](https://github.com/svkozak/pi-acp) lists project history without reading every transcript and overlaps version checks with startup. Install the built package, not the npm registry version:
+This fork of [svkozak/pi-acp](https://github.com/svkozak/pi-acp) lists project history without reading every transcript and overlaps version checks with startup. Build from the source you reviewed, not a release archive or the npm registry. With Git 2.49 or later, replace `reef.2` below with the full commit ID to pin that exact revision:
 
 ```sh
-npm install -g https://github.com/krksgbr/pi-acp/releases/download/reef.1/pi-acp-0.0.36-reef.1.tgz
+git clone --revision=reef.2 https://github.com/krksgbr/pi-acp.git
+cd pi-acp
+npm ci
+npm install -g --install-links .
 ```
+
+`npm ci` builds the adapter using the lockfile. `--install-links` installs a copy rather than a symlink to your checkout, so you can remove the checkout afterward.
 
 The model menu follows an explicit `enabledModels` list of `provider/model` IDs in Pi settings, in order. Project settings override global settings. Unavailable IDs are skipped and the active model remains visible. If the list is empty, nothing matches, or it uses patterns, bare IDs or effort suffixes, the menu shows the full catalog. This is a menu preference, not an access restriction.
 
