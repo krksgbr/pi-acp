@@ -1341,7 +1341,11 @@ async function getSessionConfiguration(
   }
 }> {
   const state = pre?.state ?? (await proc.getState())
-  const [models, modes] = await Promise.all([getModelState(proc, { ...pre, state }), getThinkingState(proc, { state })])
+  const [catalog, modes] = await Promise.all([
+    pre?.availableModels ?? proc.getAvailableModels().catch(() => null),
+    getThinkingState(proc, { state })
+  ])
+  const models = getModelState(catalog?.models, state?.model)
 
   return {
     configOptions: buildConfigOptions({ models, modes }),
@@ -1401,8 +1405,12 @@ function buildConfigOptions(state: {
 
 // Clients may reject a model whose display name is blank or equal to its id
 // (JetBrains IDEs drop the whole selector in that case), so always derive a distinct one.
-function advertisedModel(provider: string, id: string, rawName: unknown): AdvertisedModel {
-  const name = String(rawName ?? '').trim() || id
+function advertisedModel(model: unknown): AdvertisedModel | undefined {
+  if (!model || typeof model !== 'object' || !('provider' in model) || !('id' in model)) return
+  const provider = String(model.provider ?? '').trim()
+  const id = String(model.id ?? '').trim()
+  if (!provider || !id) return
+  const name = String('name' in model ? (model.name ?? '') : '').trim() || id
   return {
     modelId: `${provider}/${id}`,
     name: name === id ? `${id} (${provider})` : `${provider}/${name}`,
@@ -1410,70 +1418,12 @@ function advertisedModel(provider: string, id: string, rawName: unknown): Advert
   }
 }
 
-async function getModelState(
-  proc: PiRpcProcess,
-  pre?: { state?: any | null; availableModels?: any | null }
-): Promise<{
-  availableModels: AdvertisedModel[]
-  currentModelId: string
-} | null> {
-  // Ask pi for available models.
-  let availableModels: AdvertisedModel[] = []
-
-  const data =
-    pre?.availableModels ??
-    (await (async () => {
-      try {
-        return (await proc.getAvailableModels()) as any
-      } catch {
-        return null
-      }
-    })())
-
-  const models: any[] = Array.isArray(data?.models) ? data.models : []
-  availableModels = models
-    .map(m => {
-      const provider = String(m?.provider ?? '').trim()
-      const id = String(m?.id ?? '').trim()
-      if (!provider || !id) return null
-      return advertisedModel(provider, id, m?.name)
-    })
-    .filter(Boolean) as AdvertisedModel[]
-
-  // Ask pi what model is currently active.
-  let currentModelId: string | null = null
-
-  const state =
-    pre?.state ??
-    (await (async () => {
-      try {
-        return (await proc.getState()) as any
-      } catch {
-        return null
-      }
-    })())
-
-  const model = state?.model
-  if (model && typeof model === 'object') {
-    const provider = String((model as any).provider ?? '').trim()
-    const id = String((model as any).id ?? '').trim()
-    if (provider && id) {
-      currentModelId = `${provider}/${id}`
-      if (!availableModels.some(m => m.modelId === currentModelId)) {
-        availableModels.push(advertisedModel(provider, id, (model as any).name))
-      }
-    }
-  }
-
-  if (!availableModels.length && !currentModelId) return null
-
-  // Fallback if current model is unknown: use first in list.
-  if (!currentModelId) currentModelId = availableModels[0]?.modelId ?? 'default'
-
-  return {
-    availableModels,
-    currentModelId: currentModelId ?? availableModels[0]?.modelId ?? 'default'
-  }
+function getModelState(catalog: unknown, active: unknown) {
+  const availableModels = Array.isArray(catalog) ? catalog.map(advertisedModel).filter(m => m !== undefined) : []
+  const current = advertisedModel(active)
+  if (current && !availableModels.some(m => m.modelId === current.modelId)) availableModels.push(current)
+  if (!availableModels.length) return null
+  return { availableModels, currentModelId: current?.modelId ?? availableModels[0].modelId }
 }
 
 async function emitConfigOptionsUpdate(
